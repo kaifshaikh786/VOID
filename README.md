@@ -100,7 +100,19 @@ Do not describe mesh delivery, offline synchronization, or physical two-device c
 └── HACKATHON_CONTRIBUTIONS.md
 ```
 
+## Documentation map
+
+The application documentation is organized under [`airmesh-source/docs`](./airmesh-source/docs). Start with the architecture, testing, release, and offline-acceptance documents when preparing a demonstration.
+
+| Document | Purpose |
+|---|---|
+| [`architecture.md`](./airmesh-source/docs/architecture.md) | Application boundaries and service responsibilities |
+| [`testing.md`](./airmesh-source/docs/testing.md) | Automated and device-testing guidance |
+| [`release.md`](./airmesh-source/docs/release.md) | Android build and release guidance |
+| [`two-phone-offline-acceptance.md`](./airmesh-source/docs/two-phone-offline-acceptance.md) | Physical-device acceptance checklist |
+
 ## Provenance and contribution
+
 
 The Air-Mesh application source was pre-existing and was made available to the team with permission. The hackathon submission must distinguish pre-existing foundations from work completed during the event. See [`HACKATHON_CONTRIBUTIONS.md`](./HACKATHON_CONTRIBUTIONS.md) for the contribution record.
 
@@ -110,4 +122,4 @@ This is a hackathon prototype, not a replacement for official emergency-manageme
 
 ## Release
 
-The documented release is [Air-Mesh v3.0.0](https://github.com/kaifshaikh786/AiR-MesH/releases/tag/v3.0.0). Release notes should state exactly which features are included and which capabilities remain unverified.
+The documented release is [Air-Mesh v3.0.0](https://github.com/kaifshaikh786/AiR-MesH/releases/tag/v3.0.0). Release notes should state exactly which features are included and which capabilities remain unverified. Future releases should use semantic version tags such as `v3.1.0` and include the tested website, backend, and Android changes.
