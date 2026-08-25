@@ -420,3 +420,6 @@
 - [x] Reproduce and trace authority login, prototype identity, Bluetooth discovery/pairing, QR pairing, and offline message-delivery failures
 - [x] Repair reproducible authority, identity, QR, and native transport workflow defects without overstating physical-device behavior
 - [x] Add device-pairing and delivery diagnostics, regressions, full verification, and checkpoint the connectivity repair
+- [x] Inspect the new AiR-MesH repository branches and default main history before synchronization
+- [x] Safely place the verified Air Mesh source on the new repository main branch without modifying website branches
+- [x] Verify the new remote main commit and provide its direct GitHub link
