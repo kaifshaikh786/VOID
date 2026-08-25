@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { MaterialIcons } from '@/components/ui/vectorless-icon';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle, Line, Text as SvgText } from 'react-native-svg';
@@ -18,7 +20,10 @@ import { meshService } from '@/mobile/src/services/mesh-service';
 import type { Device, PeerLinkMetrics } from '@/mobile/src/services/types';
 import { AIR_MESH_TOPOLOGY, BOUNDED_BLE_SCAN_WINDOW_MS, distanceLabel, roleLabel, scanSecondsRemaining, sortDiscoveredDevices } from '@/mobile/src/services/discovery';
 import { auditService } from '@/mobile/src/services/auditService';
-import { generateEphemeralKeyPair, pairWithContact } from '@/mobile/src/services/cryptoService';
+import { pairWithContact } from '@/mobile/src/services/cryptoService';
+import { createPairingPackage, parsePairingPackage } from '@/mobile/src/services/pairing-package';
+import { getOrCreateLocalPairingIdentity } from '@/mobile/src/services/local-pairing-identity';
+import { createAirMeshDeviceId } from '@/mobile/src/services/local-device-identity';
 import { startMeshAdvertising } from '@/mobile/src/services/runtime-transport';
 import { buildObservedTopology } from '@/mobile/src/services/topology-model';
 import { filterMeshDiagnostics } from '@/mobile/src/services/diagnostics-filter';
@@ -81,6 +86,21 @@ function Chat({ colors, chatId, go }: { colors:ReturnType<typeof palette>; chatI
 }
 function NewGroup({ colors, go }: { colors:ReturnType<typeof palette>; go:(s:string)=>void }) { const contacts=useContactStore(s=>s.contacts); const addGroup=useChatStore(s=>s.addGroup); const [name,setName]=useState(''); const [selected,setSelected]=useState<string[]>([]); const toggle=(id:string)=>setSelected((current)=>current.includes(id)?current.filter((item)=>item!==id):[...current,id]); return <ScreenContainer><TopBar title="New group" colors={colors} onBack={()=>go('messages')}/><ScrollView contentContainerStyle={styles.content}><Text style={[styles.body,{color:colors.muted}]}>Create a local group identity. Messages remain on this device until a mesh transport is connected.</Text><Field label="Group name" value={name} onChangeText={setName} colors={colors} placeholder="e.g. Shelter team"/><Text style={[styles.fieldLabel,{color:colors.muted}]}>SELECT CONTACTS</Text>{contacts.length===0?<Text style={[styles.caption,{color:colors.muted}]}>Add at least one contact before creating a group.</Text>:contacts.map((contact)=><Pressable key={contact.id} onPress={()=>toggle(contact.id)} style={[styles.settingRow,{borderBottomColor:colors.border}]}><Avatar initials={contact.initials} colors={colors} size={38}/><View style={{flex:1,marginLeft:12}}><Text style={[styles.cardTitle,{color:colors.text}]}>{contact.name}</Text><Text style={[styles.caption,{color:colors.muted}]}>{contact.role} · {contact.lastSeen}</Text></View><MaterialIcons name={selected.includes(contact.id)?'check-circle':'radio-button-unchecked'} size={23} color={selected.includes(contact.id)?colors.accent:colors.muted}/></Pressable>)}<Button label="Create group locally" colors={colors} disabled={!name.trim()||selected.length===0} onPress={()=>{const id=addGroup(name.trim(),selected);Alert.alert('Group created','The group is available in local Messages.');go(`chat:${id}`)}}/></ScrollView></ScreenContainer>; }
 
+function PairingQrScanner({ colors, visible, onClose, onScanned }: { colors: ReturnType<typeof palette>; visible: boolean; onClose: () => void; onScanned: (value: string) => void }) {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [handled, setHandled] = useState(false);
+  useEffect(() => { if (!visible) setHandled(false); }, [visible]);
+  const handleScan = ({ data }: BarcodeScanningResult) => {
+    if (handled) return;
+    setHandled(true);
+    onScanned(data);
+  };
+  if (!visible) return null;
+  return <Modal visible transparent animationType="slide" onRequestClose={onClose}><View style={{ flex: 1, backgroundColor: '#000000' }}>
+    {permission?.granted ? <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={handled ? undefined : handleScan}><View style={{ flex: 1, justifyContent: 'space-between', padding: 22, backgroundColor: 'rgba(0,0,0,0.18)' }}><View style={{ alignSelf: 'flex-start', backgroundColor: 'rgba(0,0,0,0.72)', borderRadius: 12, padding: 12 }}><Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>Scan a trusted Air Mesh pairing QR</Text><Text style={{ color: '#D6E0DA', fontSize: 12, marginTop: 4 }}>This stores a contact identity only. Connect it from Nearby devices afterward.</Text></View><View style={{ borderWidth: 2, borderColor: colors.accent, borderRadius: 18, width: 216, height: 216, alignSelf: 'center' }} /><Button label="Cancel scanner" colors={colors} outline onPress={onClose} /></View></CameraView> : <View style={{ flex: 1, justifyContent: 'center', padding: 24 }}><Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '900' }}>Camera permission needed</Text><Text style={{ color: '#C1CDC6', fontSize: 14, lineHeight: 20, marginTop: 10 }}>Air Mesh uses the camera only when you choose to scan a trusted pairing QR. It never turns on the camera in the background.</Text><Button label={permission ? 'Allow camera for QR scan' : 'Checking camera access…'} colors={colors} disabled={!permission} onPress={() => void requestPermission()} /><Button label="Cancel" colors={colors} outline onPress={onClose} /></View>}
+  </View></Modal>;
+}
+
 function AddContact({ colors, go }: { colors: ReturnType<typeof palette>; go: (screen: string) => void }) {
   const addContact = useContactStore((state) => state.addContact);
   const addDirect = useChatStore((state) => state.addDirect);
@@ -88,31 +108,29 @@ function AddContact({ colors, go }: { colors: ReturnType<typeof palette>; go: (s
   const [pairingKey, setPairingKey] = useState<KeyPair | null>(null);
   const [manual, setManual] = useState('');
   const [busy, setBusy] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
-  useEffect(() => { void generateEphemeralKeyPair().then(setPairingKey); }, []);
+  useEffect(() => { void getOrCreateLocalPairingIdentity().then(setPairingKey); }, []);
 
   const ownValue = pairingKey
-    ? `airmesh://identity/${account?.deviceId || 'local-device'}|${account?.displayName || 'Local user'}|${pairingKey.publicKey}`
-    : 'airmesh://identity/local-device';
+    ? createPairingPackage({ deviceId: account?.deviceId || meshService.getSelfId(), displayName: account?.displayName || 'Local responder', publicKey: pairingKey.publicKey })
+    : 'airmesh://identity/pairing-key-loading';
 
-  const submit = async () => {
-    const parts = manual.split('|').map((part) => part.trim());
-    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
-      Alert.alert('Check pairing package', 'Use device ID|display name|public key.');
-      return;
-    }
+  const savePairingPackage = async (rawValue: string) => {
     if (!pairingKey) {
       Alert.alert('Preparing pairing key', 'Try again in a moment.');
       return;
     }
     setBusy(true);
     try {
-      const paired = await pairWithContact(parts[0], parts[1], parts[2], pairingKey);
-      const initials = parts[1].split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
-      const localContact = { id: paired.id, name: parts[1], initials, role: 'User' as const, distance: 'Manual', signal: 0, lastSeen: 'Just now', nearby: false, deviceId: parts[0], publicKey: parts[2] };
+      const peer = parsePairingPackage(rawValue);
+      if (peer.deviceId === (account?.deviceId || meshService.getSelfId())) throw new Error('This is your own pairing QR. Scan the other phone’s QR instead.');
+      const paired = await pairWithContact(peer.deviceId, peer.displayName, peer.publicKey, pairingKey);
+      const initials = peer.displayName.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+      const localContact = { id: paired.id, name: peer.displayName, initials, role: 'User' as const, distance: 'Paired', signal: 0, lastSeen: 'Just now', nearby: false, deviceId: peer.deviceId, publicKey: peer.publicKey };
       addContact(localContact);
       addDirect(localContact);
-      Alert.alert('Contact paired locally', 'The X25519 pairing package and shared secret were stored locally. QR pairing does not activate transport by itself; delivery needs a nearby Air-Mesh BLE/GATT connection.');
+      Alert.alert('Contact paired locally', 'The trusted identity and local shared secret were saved. Next, open Nearby devices and connect the phone that owns this identity.');
       go('contacts');
     } catch (error) {
       Alert.alert('Could not add contact', error instanceof Error ? error.message : 'Pairing failed locally.');
@@ -121,19 +139,23 @@ function AddContact({ colors, go }: { colors: ReturnType<typeof palette>; go: (s
     }
   };
 
+  const submit = () => void savePairingPackage(manual);
+  const scanned = (value: string) => { setScannerOpen(false); setManual(value); void savePairingPackage(value); };
+
   return <ScreenContainer><TopBar title="Add contact" colors={colors} onBack={() => go('contacts')} /><ScrollView contentContainerStyle={styles.content}>
-    <Text style={[styles.body, { color: colors.muted }]}>Share your QR with a trusted peer, or enter their pairing package received offline. QR establishes a trusted local key only; it does not create a Bluetooth connection.</Text>
+    <Text style={[styles.body, { color: colors.muted }]}>Share your QR with a trusted peer, or enter their pairing package received offline. QR establishes a trusted local identity only; connect that paired phone from Nearby devices before sending.</Text>
     <Card colors={colors} style={{ alignItems: 'center', marginTop: 14 }}><QRCode value={ownValue} size={170} /><Text style={[styles.caption, { color: colors.muted, marginTop: 12, textAlign: 'center' }]}>Your local pairing QR. No network is used, but scanning it alone cannot connect two phones.</Text></Card>
     <Card colors={colors} style={{ marginTop: 12 }}><Text style={[styles.cardTitle, { color: colors.text }]}>What is required to send offline</Text><Text style={[styles.caption, { color: colors.muted, marginTop: 5 }]}>Both phones must grant Nearby permission and support a compatible Air-Mesh local transport. Wi-Fi Direct is preferred for phone-to-phone connection; BLE/GATT is the short-range fallback. Connection status changes only after a native transport callback arrives.</Text></Card>
     <Text style={[styles.fieldLabel, { color: colors.muted }]}>PEER PAIRING PACKAGE</Text>
     <TextInput value={manual} onChangeText={setManual} multiline placeholder="device-id|display name|public key" placeholderTextColor={colors.muted} style={[styles.input, { height: 86, textAlignVertical: 'top', color: colors.text, backgroundColor: colors.field, borderColor: colors.border }]} />
     <Button label={busy ? 'Pairing locally…' : 'Add contact locally'} colors={colors} disabled={busy} onPress={() => void submit()} />
-    <Button label="Scan QR (native build)" colors={colors} outline onPress={() => Alert.alert('QR scanner', 'Camera scanning is reserved for the native Android build. Scanning a QR stores the pairing package only; it does not connect nearby devices.')} />
-  </ScrollView></ScreenContainer>;
+    <Button label="Scan trusted QR" colors={colors} outline onPress={() => setScannerOpen(true)} />
+  </ScrollView><PairingQrScanner colors={colors} visible={scannerOpen} onClose={() => setScannerOpen(false)} onScanned={scanned} /></ScreenContainer>;
 }
 
 function Discovery({ colors, go }: { colors:ReturnType<typeof palette>; go:(s:string)=>void }) {
   const deviceReadiness = useDeviceReadiness();
+  const contacts = useContactStore((state) => state.contacts);
   const [devices,setDevices]=useState<Device[]>([]);
   const [scanning,setScanning]=useState(false);
   const [elapsedMs,setElapsedMs]=useState(0);
@@ -141,6 +163,9 @@ function Discovery({ colors, go }: { colors:ReturnType<typeof palette>; go:(s:st
   const [connecting,setConnecting]=useState<string|null>(null);
   const [connected,setConnected]=useState<string|null>(null);
   const [error,setError]=useState<string|null>(null);
+  const [linkedContactId, setLinkedContactId] = useState<string | null>(null);
+  const pairedContacts = contacts.filter((contact) => Boolean(contact.deviceId));
+  const linkedContact = pairedContacts.find((contact) => contact.id === linkedContactId) ?? pairedContacts[0] ?? null;
 
   useEffect(() => {
     if (!scanning) return;
@@ -170,7 +195,7 @@ function Discovery({ colors, go }: { colors:ReturnType<typeof palette>; go:(s:st
     }catch(caught){setError(caught instanceof Error?caught.message:'Nearby scan unavailable.');}
     finally{setScanning(false);}
   };
-  const connect=async(device:Device)=>{setConnecting(device.id);setError(null);try{await meshService.connect(device.id);setConnected(device.id);const retried=await retryQueuedEncryptedEnvelopes();if(retried.attempted>0)setScanSummary(`Connected. Retried ${retried.attempted} queued encrypted ${retried.attempted===1?'message':'messages'}; ${retried.accepted} immediate transport ${retried.accepted===1?'acceptance':'acceptances'} received. Recipient delivery still requires a receipt.`);}catch(caught){setError(caught instanceof Error?caught.message:'Connection failed. Use a native Android build with supported phone-to-phone transport.');}finally{setConnecting(null);}};
+  const connect=async(device:Device)=>{setConnecting(device.id);setError(null);try{await meshService.connect(device.id);if(linkedContact?.deviceId) meshService.bindPeerTransportId(linkedContact.deviceId,device.id);setConnected(device.id);const retried=await retryQueuedEncryptedEnvelopes();const identityDetail=linkedContact ? ` Linked trusted identity: ${linkedContact.name}.` : ' No trusted QR identity is linked yet, so encrypted direct messages remain queued.';setScanSummary(`Connected.${identityDetail}${retried.attempted>0?` Retried ${retried.attempted} queued encrypted ${retried.attempted===1?'message':'messages'}; ${retried.accepted} immediate transport ${retried.accepted===1?'acceptance':'acceptances'} received.`:''} Recipient delivery still requires a receipt.`);}catch(caught){setError(caught instanceof Error?caught.message:'Connection failed. Use a native Android build with supported phone-to-phone transport.');}finally{setConnecting(null);}};
   const disconnect=async()=>{if(!connected)return;await meshService.disconnect(connected);setConnected(null);};
   const secondsRemaining=scanSecondsRemaining(elapsedMs);
   const scanProgress=Math.min(1, elapsedMs/BOUNDED_BLE_SCAN_WINDOW_MS);
@@ -182,6 +207,7 @@ function Discovery({ colors, go }: { colors:ReturnType<typeof palette>; go:(s:st
     <View style={{flexDirection:'row',gap:8}}><View style={{flex:1}}><Button label={scanning?'Scanning nearby…':'Start scan'} colors={colors} disabled={scanning} onPress={()=>void scan()}/></View><View style={{flex:1}}><Button label="Stop scan" colors={colors} outline disabled={!scanning} onPress={stop}/></View></View>
     {scanning&&<Card colors={colors} style={{marginTop:12,borderColor:colors.accent}}><View style={styles.row}><View style={{flexDirection:'row',alignItems:'center',gap:8}}><ActivityIndicator size="small" color={colors.accent}/><Text style={[styles.cardTitle,{color:colors.text}]}>Scanning nearby Air-Mesh devices</Text></View><Text style={[styles.caption,{color:colors.accent}]}>{secondsRemaining}s</Text></View><View style={{height:6,borderRadius:4,overflow:'hidden',marginTop:12,backgroundColor:colors.field}}><View style={{height:'100%',borderRadius:4,backgroundColor:colors.accent,width:`${scanProgress*100}%`}} /></View><Text style={[styles.caption,{color:colors.muted,marginTop:8}]}>This is a bounded {Math.ceil(BOUNDED_BLE_SCAN_WINDOW_MS/1000)}-second nearby-phone window. On supported phones it uses local Wi-Fi Direct; otherwise it falls back to BLE. It does not use internet data.</Text></Card>}
     {scanSummary&&<Card colors={colors} style={{marginTop:12}}><Text style={[styles.cardTitle,{color:colors.text}]}>Discovery result</Text><Text style={[styles.caption,{color:colors.muted,marginTop:5}]}>{scanSummary}</Text></Card>}
+    <Section title="Trusted identity for this connection" colors={colors}>{pairedContacts.length===0?<Card colors={colors}><Text style={[styles.cardTitle,{color:colors.text}]}>Pair a trusted QR first</Text><Text style={[styles.caption,{color:colors.muted,marginTop:5}]}>QR pairing stores the encrypted-contact identity. Return here afterward to link that identity to the nearby native peer you connect.</Text><Button label="Open QR pairing" colors={colors} outline onPress={()=>go('add-contact')}/></Card>:<Card colors={colors}><Text style={[styles.caption,{color:colors.muted}]}>Choose the trusted identity that belongs to the phone you are about to connect. This links its QR device ID to the Bluetooth or Wi-Fi Direct peer ID used by Android.</Text><View style={[styles.chips,{marginTop:10,marginBottom:0}]}>{pairedContacts.map((contact)=><Pressable key={contact.id} onPress={()=>setLinkedContactId(contact.id)} style={[styles.chip,{borderColor:linkedContact?.id===contact.id?colors.accent:colors.border,backgroundColor:linkedContact?.id===contact.id?colors.accent:'transparent'}]}><Text style={{color:linkedContact?.id===contact.id?'#FFFFFF':colors.text,fontSize:12}}>{contact.name}</Text></Pressable>)}</View></Card>}</Section>
     {connected&&<><ActivePeerLink deviceId={connected} colors={colors}/><Card colors={colors} style={{marginTop:12,borderColor:colors.accent}}><View style={styles.row}><View style={{flex:1}}><Text style={[styles.cardTitle,{color:colors.text}]}>Connected peer</Text><Text style={[styles.caption,{color:colors.muted,marginTop:3}]}>Encrypted session boundary ready for messages and relay sync.</Text></View><MaterialIcons name="link" size={22} color={colors.accent}/></View><Button label="Disconnect" colors={colors} outline onPress={()=>void disconnect()}/></Card></>}
     {error&&<Card colors={colors} style={{marginTop:12,borderColor:colors.border}}><Text style={[styles.cardTitle,{color:colors.text}]}>Discovery needs attention</Text><Text style={[styles.caption,{color:colors.muted,marginTop:5}]}>{error}</Text>{deviceReadiness.compatibility.status==='supported'&&deviceReadiness.permissionStatus!=='granted'&&<Button label="Enable nearby permission" colors={colors} outline onPress={()=>void deviceReadiness.requestPermissions()}/>}<Text style={[styles.caption,{color:colors.muted,marginTop:8}]}>The local app still works offline. For discovery, use the Android APK, enable supported Wi-Fi Direct or Bluetooth, grant nearby permissions, and keep both devices within local radio range.</Text></Card>}
     <Section title="Discovered peers" colors={colors}>{devices.length===0?<Text style={[styles.caption,{color:colors.muted}]}>Scan to populate actual nearby phone peers. This screen never invents peer presence or a coverage distance.</Text>:devices.map(device=><Card key={device.id} colors={colors} style={{marginBottom:10}}><View style={styles.row}><View style={{flex:1}}><Text style={[styles.cardTitle,{color:colors.text}]}>{device.name}</Text><Text style={[styles.caption,{color:colors.muted,marginTop:4}]}>{roleLabel(device.role)} · {device.rssi===null?'Signal unavailable':`${device.rssi} dBm`} · {distanceLabel(device.rssi)}</Text></View>{connected===device.id?<Text style={{color:colors.accent,fontWeight:'700'}}>Connected</Text>:<Button label={connecting===device.id?'Connecting…':'Connect'} colors={colors} outline={connecting!==device.id} disabled={!!connecting} onPress={()=>void connect(device)}/>}</View></Card>)}</Section>
@@ -203,9 +229,12 @@ function Settings({colors,go,onLogout}:{colors:ReturnType<typeof palette>;go:(s:
 function Profile({ colors, go }: { colors: ReturnType<typeof palette>; go: (s: string) => void }) {
   const account = useAccountStore((s) => s.account);
   const device = useDeviceReadiness();
+  const [pairingKey, setPairingKey] = useState<KeyPair | null>(null);
   const name = account?.displayName || 'Local user';
   const deviceId = account?.deviceId || 'Not configured';
   const initials = name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+  useEffect(() => { void getOrCreateLocalPairingIdentity().then(setPairingKey); }, []);
+  const pairingValue = pairingKey ? createPairingPackage({ deviceId, displayName: name, publicKey: pairingKey.publicKey }) : 'airmesh://identity/pairing-key-loading';
 
   return <ScreenContainer><TopBar title="Profile" colors={colors} onBack={() => go('settings')} /><ScrollView contentContainerStyle={styles.content}>
     <View style={{ alignItems: 'center', marginVertical: 12 }}><Avatar initials={initials} colors={colors} size={92} /><Text style={[styles.h2, { color: colors.text, marginTop: 12 }]}>{name}</Text><Text style={[styles.caption, { color: colors.muted }]}>Stored locally · {device.platform}</Text></View>
@@ -213,7 +242,7 @@ function Profile({ colors, go }: { colors: ReturnType<typeof palette>; go: (s: s
     <Field label="Display name" value={name} colors={colors} editable={false} />
     <Field label="Device ID" value={deviceId} colors={colors} editable={false} />
     <Text style={[styles.fieldLabel, { color: colors.muted }]}>PUBLIC KEY</Text>
-    <Card colors={colors} style={{ alignItems: 'center', padding: 22 }}><QRCode value={`airmesh://identity/${deviceId}`} size={150} /><Text style={[styles.caption, { color: colors.muted, marginTop: 12 }]}>Local identity QR · no network required</Text></Card>
+    <Card colors={colors} style={{ alignItems: 'center', padding: 22 }}><QRCode value={pairingValue} size={150} /><Text style={[styles.caption, { color: colors.muted, marginTop: 12 }]}>Trusted pairing QR · no network required</Text></Card>
     <Button label="Local profile ready" colors={colors} outline onPress={() => Alert.alert('Stored locally', 'This identity is kept on this device until you remove app data.')} />
   </ScrollView></ScreenContainer>;
 }
@@ -241,6 +270,7 @@ function AccountSetup({ colors, onComplete, onRequestPermissions, device }: { co
 }
 
 export default function HomeScreen() {
+  const params = useLocalSearchParams<{ open?: string }>();
   const { colorScheme, themeMode, setThemeMode } = useThemeContext();
   const [tab, setTab] = useState<PrimaryDestination>('alerts');
   const [detail, setDetail] = useState('');
@@ -249,12 +279,13 @@ export default function HomeScreen() {
   const setAccount = useAccountStore((state) => state.setAccount);
   const { accent, setAccent } = useThemeStore();
   const colors = palette(colorScheme, accent);
-  const localIdentity = account ?? { displayName: 'Local user', deviceId: 'local-device', createdAt: '' };
+  const localIdentity = account ?? { displayName: 'Local responder', deviceId: 'airmesh-uninitialized', createdAt: '' };
 
   useEffect(() => {
     Promise.all([AsyncStorage.getItem('airmesh.account'), AsyncStorage.getItem('airmesh.theme'), AsyncStorage.getItem('airmesh.accent')])
       .then(([storedAccount, storedTheme, storedAccent]) => {
         if (storedAccount) setAccount(JSON.parse(storedAccount));
+        else setAccount({ displayName: 'Local responder', deviceId: createAirMeshDeviceId(), createdAt: new Date().toISOString() });
         if (storedTheme === 'dark' || storedTheme === 'light' || storedTheme === 'system') setThemeMode(storedTheme);
         if (storedAccent) setAccent(storedAccent as AccentColor);
       })
@@ -262,6 +293,25 @@ export default function HomeScreen() {
   }, [setAccount, setAccent, setThemeMode]);
 
   useEffect(() => { if (account) AsyncStorage.setItem('airmesh.account', JSON.stringify(account)); }, [account]);
+  useEffect(() => { if (account?.deviceId) meshService.setSelfId(account.deviceId); }, [account?.deviceId]);
+  useEffect(() => {
+    if (params.open === 'authority') setDetail('authority');
+  }, [params.open]);
+  useEffect(() => meshService.onMessageReceived((payload) => {
+    void (async () => {
+      const contact = useContactStore.getState().contacts.find((item) => item.deviceId === payload.sender_id);
+      if (!contact) {
+        await auditService.logAction('message_received_unpaired_peer', { sender_id: payload.sender_id, message_id: payload.message_id });
+        return;
+      }
+      try {
+        const result = await airMeshIntegration.receiveEncryptedMessage(contact.id, payload, contact.id);
+        useChatStore.getState().addIncomingMessage(contact.id, result.plaintext, result.message.id);
+      } catch (error) {
+        await auditService.logAction('message_receive_failed', { sender_id: payload.sender_id, message_id: payload.message_id, reason: error instanceof Error ? error.message : 'decrypt_or_persist_failed' });
+      }
+    })();
+  }), []);
   useEffect(() => { AsyncStorage.setItem('airmesh.theme', themeMode); AsyncStorage.setItem('airmesh.accent', accent); }, [accent, themeMode]);
 
   const logout = () => {
@@ -270,7 +320,7 @@ export default function HomeScreen() {
       { text: 'Remove identity', style: 'destructive', onPress: () => {
         void auditService.logAction('local_identity_removed', { device_id: account?.deviceId || 'local-device' });
         void AsyncStorage.removeItem('airmesh.account');
-        setAccount(null);
+        setAccount({ displayName: 'Local responder', deviceId: createAirMeshDeviceId(), createdAt: new Date().toISOString() });
         useChatStore.getState().reset();
         useContactStore.getState().reset();
         useReportStore.getState().reset();

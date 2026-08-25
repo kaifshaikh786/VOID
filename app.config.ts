@@ -40,7 +40,7 @@ const env = {
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,
-  version: "1.5.3",
+  version: "1.5.4",
   orientation: "portrait",
   icon: "./assets/images/icon.png",
   scheme: env.scheme,
@@ -49,7 +49,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: env.iosBundleId,
-    buildNumber: "153",
+    buildNumber: "154",
     "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -62,8 +62,8 @@ const config: ExpoConfig = {
     edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
-    versionCode: 153,
-    permissions: ["POST_NOTIFICATIONS", "ACCESS_FINE_LOCATION", "ACCESS_WIFI_STATE", "CHANGE_WIFI_STATE", "CHANGE_NETWORK_STATE", "INTERNET", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE", "NEARBY_WIFI_DEVICES"],
+    versionCode: 154,
+    permissions: ["POST_NOTIFICATIONS", "CAMERA", "ACCESS_FINE_LOCATION", "ACCESS_WIFI_STATE", "CHANGE_WIFI_STATE", "CHANGE_NETWORK_STATE", "INTERNET", "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "BLUETOOTH_ADVERTISE", "NEARBY_WIFI_DEVICES"],
     intentFilters: [
       {
         action: "VIEW",
@@ -90,6 +90,12 @@ const config: ExpoConfig = {
     "expo-background-task",
     "expo-notifications",
     "expo-document-picker",
+    [
+      "expo-camera",
+      {
+        cameraPermission: "Allow Air Mesh to scan a trusted nearby-device pairing QR code.",
+      },
+    ],
     "expo-asset",
     [
       "expo-font",

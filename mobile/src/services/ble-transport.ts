@@ -93,8 +93,9 @@ export class BlePlxTransport implements MeshTransport {
   async stopScan(): Promise<void> { this.finishScan?.(); this.finishScan = null; this.client.stopDeviceScan(); }
 
   async connect(deviceId: string): Promise<void> {
-    const peripheral = await (this.devices.get(deviceId) ?? this.client.connectToDevice(deviceId));
-    await peripheral.connect();
+    const cached = this.devices.get(deviceId);
+    const peripheral = cached ?? await this.client.connectToDevice(deviceId);
+    if (cached) await peripheral.connect();
     await peripheral.discoverAllServicesAndCharacteristics();
     this.devices.set(deviceId, peripheral);
     const subscription = peripheral.monitorCharacteristicForService(AIR_MESH_SERVICE_UUID, AIR_MESH_CHARACTERISTICS.MESSAGE_INBOX, (error, characteristic) => {

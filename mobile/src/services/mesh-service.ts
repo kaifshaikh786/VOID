@@ -40,10 +40,11 @@ export class MeshService implements MeshServiceApi {
   private readonly connectedDevices = new Set<string>();
   private readonly peerStates = new Map<string, PeerConnectionState>();
   private readonly retryOpportunityListeners = new Set<(event: { kind: 'peer-connected' | 'route-updated'; peerId?: string }) => void>();
+  private readonly peerTransportIds = new Map<string, string>();
   private unsubscribeTransport: (() => void) | null = null;
   private unsubscribePeerState: (() => void) | null = null;
 
-  constructor(private transport: MeshTransport = new UnavailableMeshTransport(), private readonly selfId = 'local-device') {
+  constructor(private transport: MeshTransport = new UnavailableMeshTransport(), private selfId = 'local-device') {
     this.attachTransport(transport);
   }
 
@@ -52,6 +53,25 @@ export class MeshService implements MeshServiceApi {
     this.unsubscribePeerState?.();
     this.transport = transport;
     this.attachTransport(transport);
+  }
+
+  /** Sets the durable local Air Mesh identity used to match incoming recipient IDs. */
+  setSelfId(deviceId: string): void {
+    const normalized = deviceId.trim();
+    if (normalized) this.selfId = normalized;
+  }
+
+  getSelfId(): string { return this.selfId; }
+
+  /** Maps a trusted logical peer identity to the concrete ID reported by a native transport. */
+  bindPeerTransportId(peerId: string, transportId: string): void {
+    const logical = peerId.trim();
+    const physical = transportId.trim();
+    if (logical && physical) this.peerTransportIds.set(logical, physical);
+  }
+
+  private resolveTransportId(peerId: string): string {
+    return this.peerTransportIds.get(peerId) ?? peerId;
   }
 
   private attachTransport(transport: MeshTransport): void {
@@ -136,10 +156,11 @@ export class MeshService implements MeshServiceApi {
     if (mode.kind === 'broadcast') return this.broadcastMessage({ ...payload, receiver_id: '*' });
     const receiverId = mode.receiverId ?? payload.receiver_id;
     if (!receiverId || receiverId === '*') return false;
-    if (mode.kind === 'p2p') return this.sendEncryptedMessage(receiverId, payload);
-    const direct = await this.sendEncryptedMessage(receiverId, payload);
+    const transportId = this.resolveTransportId(receiverId);
+    if (mode.kind === 'p2p') return this.sendEncryptedMessage(transportId, payload);
+    const direct = await this.sendEncryptedMessage(transportId, payload);
     if (direct) return true;
-    const peers = Array.from(this.connectedDevices).filter((peerId) => peerId !== receiverId);
+    const peers = Array.from(this.connectedDevices).filter((peerId) => peerId !== transportId);
     const results = await Promise.all(peers.map((peerId) => this.sendEncryptedMessage(peerId, payload)));
     return results.some(Boolean);
   }

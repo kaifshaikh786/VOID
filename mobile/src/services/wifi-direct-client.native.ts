@@ -25,7 +25,14 @@ export function createAndroidWifiDirectClient(): AndroidWifiDirectClient {
     connect: (deviceId) => nativeModule.connect(deviceId),
     disconnect: (deviceId) => nativeModule.disconnect(deviceId),
     sendPacket: (deviceId, payloadBase64) => nativeModule.sendPacket(deviceId, payloadBase64),
-    onDevice: (callback) => { const listener = emitter.addListener('airMeshWifiDirectDevice', (device: Device) => callback({ ...device, rssi: device.rssi ?? null })); return () => listener.remove(); },
+    onDevice: (callback) => {
+      const listener = emitter.addListener('airMeshWifiDirectDevice', (device: Partial<Device> & { deviceId?: string }) => {
+        const id = typeof device.id === 'string' && device.id ? device.id : device.deviceId;
+        if (!id) return;
+        callback({ id, name: device.name || 'Nearby Air Mesh device', role: device.role || 'user', rssi: device.rssi ?? null });
+      });
+      return () => listener.remove();
+    },
     onPacket: (callback) => { const listener = emitter.addListener('airMeshWifiDirectPacket', (event: { deviceId: string; payloadBase64: string }) => callback(event.deviceId, decodeBase64(event.payloadBase64))); return () => listener.remove(); },
     onPeerState: (callback) => { const listener = emitter.addListener('airMeshWifiDirectPeerState', (event: WifiDirectPeerEvent) => callback(event)); return () => listener.remove(); },
     onStatus: (callback) => { const listener = emitter.addListener('airMeshWifiDirectStatus', callback); return () => listener.remove(); },

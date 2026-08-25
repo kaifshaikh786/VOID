@@ -1,5 +1,6 @@
 import * as Linking from "expo-linking";
 import * as ReactNative from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 // Extract scheme from bundle ID (last segment timestamp, prefixed with "manus")
 // e.g., "space.manus.my.app.t20240115103045" -> "manus20240115103045"
@@ -51,6 +52,7 @@ export function getApiBaseUrl(): string {
 
 export const SESSION_TOKEN_KEY = "app_session_token";
 export const USER_INFO_KEY = "manus-runtime-user-info";
+export const OAUTH_RETURN_DESTINATION_KEY = "airmesh.oauth.return-destination";
 
 const encodeState = (value: string) => {
   if (typeof globalThis.btoa === "function") {
@@ -101,7 +103,10 @@ export const getLoginUrl = () => {
  *
  * @returns Always null, the callback is handled via deep link.
  */
-export async function startOAuthLogin(): Promise<string | null> {
+export async function startOAuthLogin(returnDestination?: "authority"): Promise<string | null> {
+  if (returnDestination) {
+    await AsyncStorage.setItem(OAUTH_RETURN_DESTINATION_KEY, returnDestination);
+  }
   const loginUrl = getLoginUrl();
 
   if (ReactNative.Platform.OS === "web") {

@@ -416,3 +416,7 @@
 - [x] Add name-consistency regressions, complete verification, and checkpoint the Air Mesh naming update
 - [x] Confirm the latest verified Air Mesh changes are committed to the repository and the working tree is clean
 - [x] Verify the latest commit on remote main and provide its exact hash and GitHub commit link
+- [x] Verify the latest Android release workflow source commit, artifact, and GitHub Release APK publication status
+- [x] Reproduce and trace authority login, prototype identity, Bluetooth discovery/pairing, QR pairing, and offline message-delivery failures
+- [x] Repair reproducible authority, identity, QR, and native transport workflow defects without overstating physical-device behavior
+- [x] Add device-pairing and delivery diagnostics, regressions, full verification, and checkpoint the connectivity repair

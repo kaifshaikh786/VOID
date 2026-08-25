@@ -1,6 +1,8 @@
 import { ThemedView } from "@/components/themed-view";
+import { OAUTH_RETURN_DESTINATION_KEY } from "@/constants/oauth";
 import * as Api from "@/lib/_core/api";
 import * as Auth from "@/lib/_core/auth";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Linking from "expo-linking";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
@@ -19,6 +21,32 @@ export default function OAuthCallback() {
   const [status, setStatus] = useState<"processing" | "success" | "error">("processing");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const persistUser = async (candidate?: any) => {
+    const userData = candidate ?? await Api.getMe();
+    if (!userData) return false;
+    await Auth.setUserInfo({
+      id: userData.id,
+      openId: userData.openId,
+      name: userData.name,
+      email: userData.email,
+      loginMethod: userData.loginMethod,
+      lastSignedIn: new Date(userData.lastSignedIn || Date.now()),
+    });
+    return true;
+  };
+
+  const completeAuthentication = async (userData?: any) => {
+    if (!(await persistUser(userData))) {
+      throw new Error("Authentication completed, but Air Mesh could not read the operator profile.");
+    }
+    const destination = await AsyncStorage.getItem(OAUTH_RETURN_DESTINATION_KEY);
+    await AsyncStorage.removeItem(OAUTH_RETURN_DESTINATION_KEY);
+    setStatus("success");
+    setTimeout(() => {
+      router.replace(destination === "authority" ? "/(tabs)?open=authority" : "/(tabs)");
+    }, 700);
+  };
+
   useEffect(() => {
     const handleCallback = async () => {
       console.log("[OAuth] Callback handler triggered");
@@ -35,7 +63,8 @@ export default function OAuthCallback() {
           console.log("[OAuth] Session token found in params (web callback)");
           await Auth.setSessionToken(params.sessionToken);
 
-          // Decode and store user info if available
+          // Decode and store user info if available, then fall back to the bearer-token profile endpoint.
+          let decodedUser: any;
           if (params.user) {
             try {
               // Use atob for base64 decoding (works in both web and React Native)
@@ -43,27 +72,12 @@ export default function OAuthCallback() {
                 typeof atob !== "undefined"
                   ? atob(params.user)
                   : Buffer.from(params.user, "base64").toString("utf-8");
-              const userData = JSON.parse(userJson);
-              const userInfo: Auth.User = {
-                id: userData.id,
-                openId: userData.openId,
-                name: userData.name,
-                email: userData.email,
-                loginMethod: userData.loginMethod,
-                lastSignedIn: new Date(userData.lastSignedIn || Date.now()),
-              };
-              await Auth.setUserInfo(userInfo);
-              console.log("[OAuth] User info stored:", userInfo);
+              decodedUser = JSON.parse(userJson);
             } catch (err) {
               console.error("[OAuth] Failed to parse user data:", err);
             }
           }
-
-          setStatus("success");
-          console.log("[OAuth] Web authentication successful, redirecting to home...");
-          setTimeout(() => {
-            router.replace("/(tabs)");
-          }, 1000);
+          await completeAuthentication(decodedUser);
           return;
         }
 
@@ -154,13 +168,7 @@ export default function OAuthCallback() {
           console.log("[OAuth] Session token found in URL, storing...");
           await Auth.setSessionToken(sessionToken);
           console.log("[OAuth] Session token stored successfully");
-          // User info is already in the OAuth callback response
-          // No need to fetch from API
-          setStatus("success");
-          console.log("[OAuth] Redirecting to home...");
-          setTimeout(() => {
-            router.replace("/(tabs)");
-          }, 1000);
+          await completeAuthentication();
           return;
         }
 
@@ -192,31 +200,7 @@ export default function OAuthCallback() {
           await Auth.setSessionToken(result.sessionToken);
           console.log("[OAuth] Session token stored successfully");
 
-          // Store user info if available
-          if (result.user) {
-            console.log("[OAuth] User data received:", result.user);
-            const userInfo: Auth.User = {
-              id: result.user.id,
-              openId: result.user.openId,
-              name: result.user.name,
-              email: result.user.email,
-              loginMethod: result.user.loginMethod,
-              lastSignedIn: new Date(result.user.lastSignedIn || Date.now()),
-            };
-            await Auth.setUserInfo(userInfo);
-            console.log("[OAuth] User info stored:", userInfo);
-          } else {
-            console.log("[OAuth] No user data in result");
-          }
-
-          setStatus("success");
-          console.log("[OAuth] Authentication successful, redirecting to home...");
-
-          // Redirect to home after a short delay
-          setTimeout(() => {
-            console.log("[OAuth] Executing redirect...");
-            router.replace("/(tabs)");
-          }, 1000);
+          await completeAuthentication(result.user);
         } else {
           console.error("[OAuth] No session token in result:", result);
           setStatus("error");
