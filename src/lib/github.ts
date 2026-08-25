@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
-export const REPO = "alham-rizvi/Air-mesh";
+export const REPO = "kaifshaikh786/AiR-MesH";
 export const REPO_URL = `https://github.com/${REPO}`;
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const ISSUES_URL = `${REPO_URL}/issues`;
